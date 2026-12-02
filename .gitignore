@@ -1,0 +1,4 @@
+kasm/secrets.env
+kasm/*-opt/
+kasm/*-docker-data/
+kasm/db-postgresql/

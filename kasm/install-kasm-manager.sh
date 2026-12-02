@@ -1,69 +1,52 @@
 #!/usr/bin/env bash
-set -o pipefail
-
+# Installs Kasm DB role in kasm-db and the app role in kasm-manager (Docker-in-Docker),
+# then prints the agent install command. Non-interactive; secrets kept in ./secrets.env.
+#
+#   MANAGER_IP=10.52.76.2 AGENT_IP=10.52.76.3 ./install-kasm-manager.sh
+set -euo pipefail
 cd "$(dirname "$0")"
 
-KASM_TAR=kasm_release_1.17.0.7f020d.tar.gz
+KASM_VERSION=${KASM_VERSION:-1.19.0}
+KASM_TAR=kasm_release_${KASM_VERSION}.tar.gz
+KASM_URL=https://kasm-static-content.s3.amazonaws.com
+MANAGER_IP=${MANAGER_IP:?set MANAGER_IP (address agents use to reach this manager)}
+AGENT_IP=${AGENT_IP:-<AGENT_IP_ADDRESS>}
+# kasm-db static IP from docker-compose.yaml (nested containers cannot resolve "kasm-db")
 
-HOST_IP=$(hostname -I 2>/dev/null | awk '{print $1}'); [ -z "$HOST_IP" ] && HOST_IP=$(/sbin/ifconfig eth0 2>/dev/null | grep 'inet addr' | awk -F: '{print $2}' | awk '{print $1}'); echo "$HOST_IP"
+gen() { head -c 64 /dev/urandom | tr -dc A-Za-z0-9 | head -c "$1"; }
 
-# Check if the retrieval was successful
-if [ -z "$HOST_IP" ]; then
-    echo "Failed to retrieve the host IP address using 'hostname -I'."
-    echo "Please enter the HOST_IP manually:"
-    read -rp "Enter the HOST_IP: " HOST_IP
-else
-    echo "Automatically retrieved HOST_IP: $HOST_IP"
-
-    # Ask the user if the retrieved IP address is correct
-    while true; do
-        read -rp "Is this IP address correct? (y/n): " response
-        case $response in
-            [Yy]* ) 
-                break
-                ;;
-            [Nn]* ) 
-                echo "Please enter a valid IP address manually:"
-                read -rp "Enter the HOST_IP: " HOST_IP
-                break  # Exit the current loop for re-entry
-                ;;
-            * ) 
-                echo "Please answer with 'y' or 'n'." ;;
-        esac
-    done
+if [ ! -f secrets.env ]; then
+    umask 077
+    cat > secrets.env <<EOF
+DB_PASSWORD=$(gen 24)
+MANAGER_TOKEN=$(gen 24)
+ADMIN_PASSWORD=$(gen 20)
+USER_PASSWORD=$(gen 20)
+EOF
 fi
+# shellcheck disable=SC1091
+. ./secrets.env
 
-# Output the final HOST_IP after potential input change
-echo "Kasm manager host is: $HOST_IP"
+fetch="cd /tmp && rm -rf kasm_release && curl -fsSO $KASM_URL/$KASM_TAR -fsSO $KASM_URL/$KASM_TAR.sha256sum && sha256sum --check $KASM_TAR.sha256sum && tar -xf $KASM_TAR"
+common="--accept-eula --no-swap-check --ignore-dep-failures --skip-egress"
 
-docker exec -it kasm-db bash -c "cd /tmp && curl -O https://kasm-static-content.s3.amazonaws.com/$KASM_TAR && tar -xf $KASM_TAR && bash kasm_release/install.sh --role db -e"
+echo ">>> Installing DB role in kasm-db"
+docker exec kasm-db bash -c "$fetch && bash kasm_release/install.sh --role db $common \
+  --db-password '$DB_PASSWORD' --manager-token '$MANAGER_TOKEN' \
+  --admin-password '$ADMIN_PASSWORD' --user-password '$USER_PASSWORD'"
 
-echo -e "\n ‼️‼️ Note down admin/usernames and passwords. This is the last time you'll see them ‼️‼️"
-echo "Press 'c' to continue..."
-# Infinite loop until the user presses 'c'
-while true; do
-    read -n 1 key  # Read a single character
-    if [[ $key == "c" ]]; then
-        echo -e "\nContinuing..."
-        break  # Exit the loop
-    else
-        echo -e "\nYou pressed '$key'. Please press 'c' to continue."
-    fi
-done
-
-MANAGER_TOKEN=$(docker exec kasm-db yq eval '.manager.token' /opt/kasm/current/conf/app/agent/agent.app.config.yaml)
-DATABASE_PW=$(docker exec kasm-db yq eval '.database.password' /opt/kasm/current/conf/app/api/api.app.config.yaml)
-REDIS_PW=$(docker exec kasm-db yq eval '.redis.redis_password' /opt/kasm/current/conf/app/api/api.app.config.yaml)
-docker exec -it kasm-manager bash -c "cd /tmp && curl -O https://kasm-static-content.s3.amazonaws.com/$KASM_TAR && tar -xf $KASM_TAR && bash kasm_release/install.sh --role app --db-hostname kasm-db.kasm_kasm-network --db-password $DATABASE_PW --redis-password $REDIS_PW -N -e"
-
+echo ">>> Installing app role in kasm-manager"
+docker exec kasm-manager bash -c "$fetch && bash kasm_release/install.sh --role app $common \
+  --db-hostname 172.30.76.10 --db-password '$DB_PASSWORD'"
 
 cat <<EOF
 
-### Install on VMs that you want to act as your Docker agents.
-### Use IPs instead of trying to use hostnames to make your life easier.
-cd /tmp
-curl -O https://kasm-static-content.s3.amazonaws.com/$KASM_TAR
-tar -xf $KASM_TAR
-sudo bash kasm_release/install.sh --role agent --public-hostname <AGENT_IP_ADDRESS> --manager-hostname <HOST_IP> --manager-token "$MANAGER_TOKEN"
+=== Kasm manager installed ===
+Logins (also in $(pwd)/secrets.env):
+  admin@kasm.local / $ADMIN_PASSWORD
+  user@kasm.local  / $USER_PASSWORD
 
+### Run on each agent VM:
+cd /tmp && curl -fsSO $KASM_URL/$KASM_TAR -fsSO $KASM_URL/$KASM_TAR.sha256sum && sha256sum --check $KASM_TAR.sha256sum && tar -xf $KASM_TAR
+sudo bash kasm_release/install.sh --role agent --accept-eula --public-hostname $AGENT_IP --manager-hostname $MANAGER_IP --manager-token '$MANAGER_TOKEN'
 EOF
