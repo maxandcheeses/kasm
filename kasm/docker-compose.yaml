@@ -1,42 +1,45 @@
 services:
   kasm-db:
     container_name: kasm-db
+    hostname: kasm-db
     build: .
+    image: kasm-dind:trixie
     restart: unless-stopped
     privileged: true
     stdin_open: true
     tty: true
     networks:
-      - kasm-network
+      kasm-network:
+        ipv4_address: 172.30.76.10
     volumes:
       - ./db-opt:/opt/kasm
-      - ./db-postgresql:/var/lib/postgresql
       - ./db-docker-data:/var/lib/docker
-    ports:
-      - "5432:5432"
+    # Postgres (5432) is only reachable by kasm-manager over kasm-network.
+    # Static IP: containers nested inside kasm-manager can't use Docker DNS to
+    # resolve "kasm-db", so the app role is pointed at this address.
 
   kasm-manager:
     container_name: kasm-manager
-    build: .
+    hostname: kasm-manager
+    image: kasm-dind:trixie
     restart: unless-stopped
     privileged: true
     stdin_open: true
     tty: true
     networks:
-      - kasm-network
+      kasm-network:
+        ipv4_address: 172.30.76.11
     volumes:
       - ./manager-opt:/opt/kasm
       - ./manager-docker-data:/var/lib/docker
     ports:
-      - "80:80"
       - "443:443"
-      - "8443:8443"
-      - "8080:8080"
-      - "8081:8081"
-      - "8082:8082"
     depends_on:
       - kasm-db
 
 networks:
   kasm-network:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.76.0/24
