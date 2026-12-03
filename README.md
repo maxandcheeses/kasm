@@ -49,4 +49,5 @@ I only use browsers with Kasm, so RDP/VNC isn't accounted for in this setup.
 - **No Redis.** Kasm 1.19 dropped Redis, so there's no `--redis-password` anymore.
 - **HTTPS-only egress.** apt uses the HTTPS Debian mirrors and IPv4, so the build works where outbound port 80 is blocked.
 - **Agents on Ubuntu cloud images.** The slim cloud kernel lacks `videodev`, so the agent's v4l2loopback (webcam) step fails. Install `linux-modules-extra-$(uname -r)` first, or pass `--skip-v4l2loopback`.
+- **Don't edit Kasm settings in the database directly.** Setting values are encrypted, and a plaintext value crashes `kasm_api`. Use the admin UI.
 - **Upgrading.** Set `KASM_VERSION` when running the install script. For an existing install, follow Kasm's upgrade docs inside each DinD container.

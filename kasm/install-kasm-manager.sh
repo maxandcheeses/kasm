@@ -13,15 +13,17 @@ MANAGER_IP=${MANAGER_IP:?set MANAGER_IP (address agents use to reach this manage
 AGENT_IP=${AGENT_IP:-<AGENT_IP_ADDRESS>}
 # kasm-db static IP from docker-compose.yaml (nested containers cannot resolve "kasm-db")
 
-gen() { head -c 64 /dev/urandom | tr -dc A-Za-z0-9 | head -c "$1"; }
+# Random alphanumeric string of exactly $1 chars. Loops because filtering random
+# bytes to [A-Za-z0-9] keeps only ~1/4 of them; avoids SIGPIPE under pipefail.
+gen() { local s=""; while [ ${#s} -lt "$1" ]; do s+=$(head -c 64 /dev/urandom | LC_ALL=C tr -dc A-Za-z0-9); done; printf '%s' "${s:0:$1}"; }
 
 if [ ! -f secrets.env ]; then
     umask 077
     cat > secrets.env <<EOF
-DB_PASSWORD=$(gen 24)
-MANAGER_TOKEN=$(gen 24)
-ADMIN_PASSWORD=$(gen 20)
-USER_PASSWORD=$(gen 20)
+DB_PASSWORD=$(gen 32)
+MANAGER_TOKEN=$(gen 32)
+ADMIN_PASSWORD=$(gen 24)
+USER_PASSWORD=$(gen 24)
 EOF
 fi
 # shellcheck disable=SC1091

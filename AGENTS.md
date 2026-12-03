@@ -32,7 +32,8 @@ agent VM(s)  ── install.sh --role agent --manager-hostname <host IP>
 3. **The app role must reach the DB by IP**, not by the name `kasm-db`. Containers nested inside `kasm-manager` use Docker's embedded DNS (127.0.0.11), which can't see the outer compose network. If you change the subnet or IP, update **both** `docker-compose.yaml` and `--db-hostname` in `install-kasm-manager.sh`.
 4. **Keep apt on HTTPS + IPv4** in the Dockerfile. Some deployments block outbound port 80 and have no IPv6 route. The first `apt-get` bootstraps `ca-certificates` with `Verify-Peer=false`; that's safe because apt still verifies signed Release files.
 5. **Pass `--skip-egress`** for the db and app roles. The egress network plugin is only relevant on agents.
-6. The install script must stay **non-interactive and idempotent about secrets**. It only creates `secrets.env` if it doesn't exist, so a rerun reuses the same credentials.
+6. The install script must stay **non-interactive and idempotent about secrets**. It only creates `secrets.env` if it doesn't exist, so a rerun reuses the same credentials. `gen()` must return exactly the requested length; don't "simplify" it back to a single `head | tr | head` pipe, which silently yields short secrets.
+7. **Never write Kasm `settings` values with raw SQL.** The `settings.value` column is AES-encrypted (`StringEncryptedType`, keyed on `installation.installation_id` plus a static suffix). Writing plaintext makes `kasm_api` crash-loop with `ValueError: The length of the provided data is not a multiple of the block length`. Change settings in the admin UI or API. If you must script it, encrypt with the image's own `sqlalchemy_utils` the way Kasm's alembic migrations do (`encrypt_data()` in `/src/database/migration/alembic/versions/*.py`).
 
 ## Kasm version notes
 
@@ -40,6 +41,7 @@ agent VM(s)  ── install.sh --role agent --manager-hostname <host IP>
 - 1.19 removed Redis, so there is no `--redis-password`. `-N` now means `--skip-connection-test`, not "no swap check"; use `--no-swap-check`.
 - Check flags against `bash kasm_release/install.sh --help` from the exact release before changing install commands. They change between versions.
 - New agents register **disabled**, and no default workspace images are seeded. Both are done in the admin UI.
+- The `--manager-token` passed to the db role ends up in the agent template config, but the DB seeds its own random manager token. Already-registered agents authenticate with their client certificate. To rotate the token, change it in Admin → Settings (so it's stored encrypted), then update `manager.token` in each agent's `/opt/kasm/current/conf/app/agent/agent.app.config.yaml` and `secrets.env`.
 
 ## Testing a change
 
